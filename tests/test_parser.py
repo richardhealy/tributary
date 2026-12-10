@@ -1,4 +1,5 @@
 """Parser tests — deterministic, no API calls, no GCP."""
+import hashlib
 import json
 import pytest
 from tributary.parser.event import parse, EventType
@@ -34,6 +35,21 @@ def test_invalid_json_returns_unknown():
     event = parse(b"not json at all", "topic/bad")
     assert event.event_type == EventType.UNKNOWN
     assert len(event.parse_errors) > 0
+
+@pytest.mark.parametrize(
+    ("raw", "kind"),
+    [(b"[1,2]", "list"), (b'"hello"', "str"), (b"null", "NoneType"),
+     (b"42", "int"), (b"true", "bool")],
+)
+def test_non_object_json_returns_unknown(raw, kind):
+    """Valid JSON that is not an object used to raise AttributeError, so the
+    subscriber answered 500 and Pub/Sub redelivered the message for ever."""
+    event = parse(raw, "topic/bad")
+    assert event.event_type == EventType.UNKNOWN
+    assert event.parse_errors == [f"decode_error: expected a JSON object, got {kind}"]
+    assert event.event_id == hashlib.sha256(raw).hexdigest()[:16]
+    assert event.raw_message_size_bytes == len(raw)
+    assert event.pii_fields_detected == []
 
 
 # ── Amount normalisation ──────────────────────────────────────────────────────

@@ -127,9 +127,19 @@ def parse(raw_message: bytes, source_topic: str) -> ParsedEvent:
 
     # ── Decode ────────────────────────────────────────────────────────────────
     try:
-        payload = json.loads(raw_message.decode("utf-8"))
+        decoded = json.loads(raw_message.decode("utf-8"))
     except (json.JSONDecodeError, UnicodeDecodeError) as e:
         errors.append(f"decode_error: {e}")
+    else:
+        # Valid JSON that is not an object (a list, string, number, true/false
+        # or null) has no fields to read. Treat it like undecodable input, so
+        # the message is still recorded and acked instead of raising.
+        if isinstance(decoded, dict):
+            payload = decoded
+        else:
+            errors.append(
+                f"decode_error: expected a JSON object, got {type(decoded).__name__}"
+            )
 
     # ── Event ID ──────────────────────────────────────────────────────────────
     event_id = (
