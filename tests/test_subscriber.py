@@ -1,0 +1,58 @@
+"""Subscriber push endpoint tests: stub enrichment and BigQuery, no GCP."""
+import base64
+
+import pytest
+from fastapi.testclient import TestClient
+
+from tributary.parser.event import EventType
+from tributary.pipeline import subscriber
+
+
+class StubWriter:
+    def __init__(self):
+        self.events = []
+
+    def insert_event(self, event):
+        self.events.append(event)
+        return []
+
+
+@pytest.fixture
+def writer(monkeypatch):
+    stub = StubWriter()
+    monkeypatch.delenv("PUBSUB_VERIFICATION_TOKEN", raising=False)
+    monkeypatch.setattr(subscriber, "_get_writer", lambda: stub)
+
+    async def no_enrichment(event):
+        return event
+
+    monkeypatch.setattr(subscriber, "enrich", no_enrichment)
+    return stub
+
+
+def push(data: bytes):
+    envelope = {
+        "message": {"data": base64.b64encode(data).decode(), "messageId": "1"},
+        "subscription": "projects/p/subscriptions/s",
+    }
+    return TestClient(subscriber.app).post("/pubsub/push", json=envelope)
+
+
+def test_object_message_is_written(writer):
+    resp = push(b'{"type": "status_change", "event_id": "e1"}')
+    assert resp.status_code == 200
+    assert resp.json()["event_type"] == "status_change"
+    assert [e.event_id for e in writer.events] == ["e1"]
+
+
+@pytest.mark.parametrize("data", [b"[1,2]", b'"hello"', b"null", b"42"])
+def test_non_object_message_is_acked_as_unknown(writer, data):
+    """A message Pub/Sub can never parse must be acked (200), not nacked (500),
+    or Pub/Sub keeps redelivering it."""
+    resp = push(data)
+    assert resp.status_code == 200
+    assert resp.json()["event_type"] == "unknown"
+    assert len(writer.events) == 1
+    event = writer.events[0]
+    assert event.event_type == EventType.UNKNOWN
+    assert event.parse_errors[0].startswith("decode_error: expected a JSON object")
