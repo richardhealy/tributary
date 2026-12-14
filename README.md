@@ -105,10 +105,11 @@ tributary/                  repo root
     subscriber.yaml         Cloud Run service definition
     aggregator.yaml         Cloud Run service definition (scheduler target)
   tests/
-    test_parser.py          19 parser tests, all deterministic, no API calls
+    test_parser.py          24 parser tests, all deterministic, no API calls
     test_enrichment.py      5 enrichment tests with a stub LLM
     test_writer.py          5 BigQuery writer tests with a stub BQ client
     test_aggregator.py      17 aggregator tests with a stub BQ client
+    test_subscriber.py      5 push endpoint tests with stub enrichment and BQ
     test_service_startup.py 6 tests that both services import the way uvicorn
                             and the Docker images run them, and answer /health
   Dockerfile.subscriber     image for the subscriber (copies only tributary/)
@@ -122,7 +123,7 @@ The Cloud Scheduler job and the Pub/Sub topic and push subscription have no file
 ## Test results
 
 ```
-52 passed in 2.6s  (no GCP credentials, no LLM API keys)
+62 passed in 2.4s  (no GCP credentials, no LLM API keys)
 ```
 
 Key tests:
@@ -132,6 +133,7 @@ Key tests:
 - Invalid LLM response falls back gracefully ✓
 - Dollar amounts normalised to cents ✓
 - Invalid JSON returns UNKNOWN type with parse error ✓
+- JSON that is not an object (a list, string, number or `null`) also returns UNKNOWN, and the subscriber acks it instead of answering 500 ✓
 - Both services import from the repo root and from the Docker image layout ✓
 - Aggregator `target_date` reaches BigQuery only as a DATE query parameter, and a malformed one gets a 400 before any query runs ✓
 
@@ -181,7 +183,6 @@ The pipeline code, schema and tests are in place and both services start locally
 Known issues found while checking the code (details and next steps in [PROGRESS.md](PROGRESS.md)):
 
 - Amount normalisation guesses dollars or cents from the size of the number, so `1500.00` dollars is stored as 1500 cents, `amount_cents: 500` becomes 50000, and `19.99` becomes 1998.
-- A message whose JSON is not an object (an array, a string or `null`) makes the parser raise, so the subscriber returns 500 and Pub/Sub keeps redelivering it until it expires (7 days by default) unless a dead-letter topic is set.
 - The push subscription in the Deployment section sends a Google-signed OIDC token, but the subscriber compares the bearer token with a fixed `PUBSUB_VERIFICATION_TOKEN`, so with that secret set every push would get a 401.
 - Any ten-digit number (a Unix timestamp, for example) is flagged as a phone number.
 

@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-11
+
+### Fixed
+
+- A Pub/Sub message whose data was valid JSON but not an object (a list, string, number, `true`/`false` or `null`) made the parser raise `AttributeError`, so the subscriber answered 500 and Pub/Sub kept redelivering the message. The parser now returns an `UNKNOWN` event with the parse error `decode_error: expected a JSON object, got <type>`, as it already did for bytes that are not JSON, and the subscriber records it and acks with 200.
+
+### Added
+
+- `tests/test_subscriber.py`: push endpoint tests with stub enrichment and a stub BigQuery writer, covering an ordinary event and four non-object messages.
+- Five parser tests for non-object JSON.
+
 ## 2026-11-09
 
 ### Fixed
