@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-15
+
+### Fixed
+
+- Payment amounts were read with a size guess: anything under 1000 counted as dollars and anything else as cents, whichever field it came in. `{"amount": 1500.0}` was stored as 1500 cents, `{"amount_cents": 500}` as 50000, `{"amount": 19.99}` as 1998 and `{"amount": 0}` as no amount. `amount` is now always dollars and `amount_cents` always cents. Dollars are converted with `Decimal` and rounded half up, so `19.99` gives 1999.
+- An amount of `"Infinity"` or a number too large for a float raised `OverflowError`, so the subscriber answered 500 and Pub/Sub kept redelivering the message. Such amounts, and any that would not fit a BigQuery INTEGER of cents, are now stored as `NULL` with an `amount_parse_error`, and the message is acked.
+- When both `amount` and `amount_cents` are present and disagree, `amount_cents` is kept and an `amount_conflict` parse error says so.
+- The enrichment prompt showed a zero amount as `none`; it now shows `0`.
+
+### Added
+
+- `tests/test_amount.py` (41 tests) and four subscriber tests for amounts.
+
 ## 2026-12-11
 
 ### Fixed
