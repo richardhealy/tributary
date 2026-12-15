@@ -103,7 +103,7 @@ Event metadata (no PII):
 - action: {event.action or 'unknown'}
 - status: {event.status or 'unknown'}
 - document_type: {event.document_type or 'none'}
-- amount_cents: {event.amount_cents or 'none'}
+- amount_cents: {'none' if event.amount_cents is None else event.amount_cents}
 - source_topic: {event.source_topic}
 
 Valid categories: {sorted(VALID_CATEGORIES)}
