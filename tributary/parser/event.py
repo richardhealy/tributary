@@ -16,6 +16,7 @@ import hashlib
 import json
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Literal, Optional
 from enum import Enum
 
@@ -116,6 +117,64 @@ def _detect_pii(text: str) -> tuple[list[str], Optional[str], bool]:
     return detected, pii_hash, phi_present
 
 
+# BigQuery INTEGER is a signed 64-bit value.
+_INT64_MIN, _INT64_MAX = -(2**63), 2**63 - 1
+
+
+def _to_decimal(value: object) -> Decimal | None:
+    """A finite Decimal under 1e19 in size from a JSON number or numeric string, else None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        # str() keeps a float's shortest form, so 19.99 stays 19.99, not 19.989999...
+        d = Decimal(str(value).strip())
+    except InvalidOperation:
+        return None
+    # The size check keeps the cents arithmetic inside Decimal's default precision.
+    if not d.is_finite() or (d != 0 and d.adjusted() >= 19):
+        return None
+    return d
+
+
+def _amount_cents(payload: dict) -> tuple[int | None, list[str]]:
+    """
+    Normalise the payment amount to integer cents.
+
+    The field name says the unit: `amount` is dollars and `amount_cents` is
+    cents, whatever the size of the number. When both are present,
+    `amount_cents` wins and a disagreement is recorded as a parse error.
+    """
+    errors: list[str] = []
+
+    from_dollars: int | None = None
+    raw = payload.get("amount")
+    if raw is not None:
+        d = _to_decimal(raw)
+        cents = None if d is None else int((d * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+        if cents is None or not _INT64_MIN <= cents <= _INT64_MAX:
+            errors.append(f"amount_parse_error: {raw!r}")
+        else:
+            from_dollars = cents
+
+    from_cents: int | None = None
+    raw = payload.get("amount_cents")
+    if raw is not None:
+        d = _to_decimal(raw)
+        if d is None or d != d.to_integral_value() or not _INT64_MIN <= d <= _INT64_MAX:
+            errors.append(f"amount_parse_error: amount_cents {raw!r}")
+        else:
+            from_cents = int(d)
+
+    if from_cents is not None:
+        if from_dollars is not None and from_dollars != from_cents:
+            errors.append(
+                f"amount_conflict: amount gives {from_dollars} cents, "
+                f"amount_cents gives {from_cents}; kept amount_cents"
+            )
+        return from_cents, errors
+    return from_dollars, errors
+
+
 def parse(raw_message: bytes, source_topic: str) -> ParsedEvent:
     """
     Parse a raw Pub/Sub message into a structured ParsedEvent.
@@ -171,15 +230,8 @@ def parse(raw_message: bytes, source_topic: str) -> ParsedEvent:
     document_reference = payload.get("document_uri") or payload.get("gcs_uri") or payload.get("file_ref")
 
     # ── Amount (normalise to cents) ───────────────────────────────────────────
-    amount_cents: Optional[int] = None
-    raw_amount = payload.get("amount") or payload.get("amount_cents")
-    if raw_amount is not None:
-        try:
-            v = float(raw_amount)
-            # Heuristic: if < 1000 assume dollars, convert
-            amount_cents = int(v * 100) if v < 1000 else int(v)
-        except (ValueError, TypeError):
-            errors.append(f"amount_parse_error: {raw_amount!r}")
+    amount_cents, amount_errors = _amount_cents(payload)
+    errors.extend(amount_errors)
 
     # ── PII scan ──────────────────────────────────────────────────────────────
     full_text = json.dumps(payload)

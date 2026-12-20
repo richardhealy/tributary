@@ -123,7 +123,7 @@ The Cloud Scheduler job and the Pub/Sub topic and push subscription have no file
 ## Test results
 
 ```
-62 passed in 2.4s  (no GCP credentials, no LLM API keys)
+107 passed in 2.5s  (no GCP credentials, no LLM API keys)
 ```
 
 Key tests:
@@ -131,7 +131,7 @@ Key tests:
 - PHI guard skips LLM enrichment with 0 LLM calls ✓
 - Audit table written even when events insert fails ✓
 - Invalid LLM response falls back gracefully ✓
-- Dollar amounts normalised to cents ✓
+- Payment amounts take their unit from the field name: `amount` is dollars and `amount_cents` is cents, whatever the size of the number, and an amount that cannot become a BigQuery INTEGER of cents (`"Infinity"`, `"$19.99"`, `1e300`) is recorded as a parse error instead of failing the push ✓
 - Invalid JSON returns UNKNOWN type with parse error ✓
 - JSON that is not an object (a list, string, number or `null`) also returns UNKNOWN, and the subscriber acks it instead of answering 500 ✓
 - Both services import from the repo root and from the Docker image layout ✓
@@ -182,7 +182,6 @@ The pipeline code, schema and tests are in place and both services start locally
 
 Known issues found while checking the code (details and next steps in [PROGRESS.md](PROGRESS.md)):
 
-- Amount normalisation guesses dollars or cents from the size of the number, so `1500.00` dollars is stored as 1500 cents, `amount_cents: 500` becomes 50000, and `19.99` becomes 1998.
 - The push subscription in the Deployment section sends a Google-signed OIDC token, but the subscriber compares the bearer token with a fixed `PUBSUB_VERIFICATION_TOKEN`, so with that secret set every push would get a 401.
 - Any ten-digit number (a Unix timestamp, for example) is flagged as a phone number.
 

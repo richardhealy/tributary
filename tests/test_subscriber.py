@@ -56,3 +56,21 @@ def test_non_object_message_is_acked_as_unknown(writer, data):
     event = writer.events[0]
     assert event.event_type == EventType.UNKNOWN
     assert event.parse_errors[0].startswith("decode_error: expected a JSON object")
+
+
+@pytest.mark.parametrize("amount", ['"Infinity"', '"1e999999999"', "1e999"])
+def test_unusable_amount_is_acked_and_written(writer, amount):
+    """An amount that cannot be turned into cents used to raise OverflowError,
+    so the push got a 500 and Pub/Sub kept redelivering the message."""
+    resp = push(b'{"type": "payment", "event_id": "p1", "amount": ' + amount.encode() + b"}")
+    assert resp.status_code == 200
+    assert resp.json()["event_type"] == "payment_event"
+    event = writer.events[0]
+    assert event.amount_cents is None
+    assert any(e.startswith("amount_parse_error") for e in event.parse_errors)
+
+
+def test_amount_field_name_sets_the_unit(writer):
+    push(b'{"type": "payment", "event_id": "a", "amount": 1500.00}')
+    push(b'{"type": "payment", "event_id": "b", "amount_cents": 500}')
+    assert [e.amount_cents for e in writer.events] == [150000, 500]
