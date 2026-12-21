@@ -79,7 +79,13 @@ class ParsedEvent:
 
 _PII_PATTERNS: list[tuple[PIIField, re.Pattern]] = [
     (PIIField.EMAIL,  re.compile(r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b')),
-    (PIIField.PHONE,  re.compile(r'\b(\+1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b')),
+    # A North American number: area code and exchange each start with 2-9
+    # (NANP), so a ten-digit Unix timestamp (1000000000 to 1999999999 covers
+    # 2001 to 2033) is not read as a phone number. No capturing groups, so
+    # findall() returns the whole number and the PII hash differs per number.
+    (PIIField.PHONE,  re.compile(
+        r'(?<![\w+])(?:\+?1[-.\s]?)?(?:\([2-9]\d{2}\)|[2-9]\d{2})[-.\s]?[2-9]\d{2}[-.\s]?\d{4}(?!\w)'
+    )),
     (PIIField.SSN,    re.compile(r'\b\d{3}-\d{2}-\d{4}\b')),
     (PIIField.DOB,    re.compile(r'\b(0[1-9]|1[0-2])[-/](0[1-9]|[12]\d|3[01])[-/](19|20)\d{2}\b')),
     (PIIField.MRN,    re.compile(r'\bMRN[-:\s]*([A-Z0-9]{6,12})\b', re.IGNORECASE)),

@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-21
+
+### Fixed
+
+- Any ten digits were flagged as a phone number, so every ten-digit Unix timestamp (such as `1728000000`) added `phone` to `pii_fields_detected`. Phone detection now follows the North American Numbering Plan: the area code and exchange each start with 2 to 9, which rules out every timestamp from 2001 to 2033.
+- `+15552345678` was not detected as a phone number; it now is.
+- Every phone number hashed to the same value (the SHA-256 of an empty string), because the pattern's capturing group made `findall()` return the optional `+1` prefix instead of the number. Different numbers now give different PII hashes.
+
+### Added
+
+- `tests/test_phone.py`: 26 tests covering eleven phone formats, timestamps in seconds, milliseconds and with fractions, invalid area and exchange codes, longer and shorter digit runs, and the PII hash.
+
 ## 2026-12-15
 
 ### Fixed

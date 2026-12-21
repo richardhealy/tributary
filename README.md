@@ -123,11 +123,12 @@ The Cloud Scheduler job and the Pub/Sub topic and push subscription have no file
 ## Test results
 
 ```
-107 passed in 2.5s  (no GCP credentials, no LLM API keys)
+133 passed in 2.7s  (no GCP credentials, no LLM API keys)
 ```
 
 Key tests:
 - PII values never appear in structured fields ✓
+- A ten-digit Unix timestamp is not read as a phone number, and different phone numbers give different PII hashes ✓
 - PHI guard skips LLM enrichment with 0 LLM calls ✓
 - Audit table written even when events insert fails ✓
 - Invalid LLM response falls back gracefully ✓
@@ -183,6 +184,7 @@ The pipeline code, schema and tests are in place and both services start locally
 Known issues found while checking the code (details and next steps in [PROGRESS.md](PROGRESS.md)):
 
 - The push subscription in the Deployment section sends a Google-signed OIDC token, but the subscriber compares the bearer token with a fixed `PUBSUB_VERIFICATION_TOKEN`, so with that secret set every push would get a 401.
-- Any ten-digit number (a Unix timestamp, for example) is flagged as a phone number.
+- Phone detection only knows North American numbers, and the same number written two ways (`555-234-5678` and `5552345678`) gives two different PII hashes.
+- Dates of birth that share a month, day and century give the same PII hash, so the hash cannot tell `01/02/1990` from `01/02/1985`.
 
 Changes are listed in [CHANGELOG.md](CHANGELOG.md).
