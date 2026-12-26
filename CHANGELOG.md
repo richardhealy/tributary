@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-26
+
+### Fixed
+
+- An LLM reply that was valid JSON of the wrong shape made enrichment raise, so the subscriber answered 500 and Pub/Sub redelivered the message, calling the LLM again each time. This happened for a list, string or number instead of an object, for a `null`, list or object confidence, and for a list or object as the category, subcategory or urgency. Such replies now fall back to `unknown` with an `enrichment_parse_error` summary and the message is acked. Errors from the LLM call itself still answer 500 so Pub/Sub retries.
+- A confidence of `NaN`, `Infinity` or `true` was stored as 1.0. It is now treated as an unusable reply.
+- A `null` summary was stored as the text `None`; a summary that is not a string is now stored empty.
+- The Markdown fence around a reply was removed with `lstrip("```json")`, which strips a set of characters rather than a prefix, so an upper-case ```` ```JSON ```` fence was left in and the reply was lost. The fence is now removed only when it wraps the whole reply, whatever its language tag.
+
+### Added
+
+- 43 enrichment tests for reply shapes, confidence values and fences, and three subscriber tests that push a message through the real `enrich()` with a stub LLM.
+
 ## 2026-12-21
 
 ### Fixed

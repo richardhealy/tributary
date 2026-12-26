@@ -14,7 +14,9 @@ flagged for human review.
 from __future__ import annotations
 import asyncio
 import json
+import math
 import os
+import re
 from typing import Any, Optional
 from tributary.parser.event import ParsedEvent
 
@@ -66,24 +68,26 @@ async def enrich(
 
     prompt = _build_prompt(event)
 
-    try:
-        raw = await _call_llm(llm_client, ENRICHMENT_SYSTEM, prompt)
-        parsed = json.loads(raw.strip().lstrip("```json").rstrip("```").strip())
+    # Errors from the LLM call itself (network, rate limit, auth) are not
+    # caught here: the subscriber answers 500 and Pub/Sub retries later.
+    # A reply that arrives but cannot be used is not worth a retry, so it
+    # falls back to "unknown" below and the message is acked.
+    raw = await _call_llm(llm_client, ENRICHMENT_SYSTEM, prompt)
 
-        category    = parsed.get("category", "unknown")
-        subcategory = parsed.get("subcategory", "other")
-        urgency     = parsed.get("urgency", "low")
-        summary     = str(parsed.get("summary", ""))[:500]   # cap length
-        confidence  = float(parsed.get("confidence", 0.5))
+    try:
+        parsed = _parse_reply(raw)
+
+        summary = parsed.get("summary", "")
+        confidence = _confidence(parsed.get("confidence", 0.5))
 
         # Enforce closed vocabulary
-        event.category    = category    if category    in VALID_CATEGORIES    else "unknown"
-        event.subcategory = subcategory if subcategory in VALID_SUBCATEGORIES else "other"
-        event.urgency     = urgency     if urgency     in VALID_URGENCY       else "low"
-        event.summary     = summary
-        event.enrichment_confidence = max(0.0, min(1.0, confidence))
+        event.category    = _closed(parsed.get("category"), VALID_CATEGORIES, "unknown")
+        event.subcategory = _closed(parsed.get("subcategory"), VALID_SUBCATEGORIES, "other")
+        event.urgency     = _closed(parsed.get("urgency"), VALID_URGENCY, "low")
+        event.summary     = summary[:500] if isinstance(summary, str) else ""   # cap length
+        event.enrichment_confidence = confidence
 
-    except (json.JSONDecodeError, ValueError, KeyError) as e:
+    except (ValueError, TypeError) as e:   # json.JSONDecodeError is a ValueError
         event.category    = "unknown"
         event.subcategory = "other"
         event.urgency     = "low"
@@ -91,6 +95,37 @@ async def enrich(
         event.enrichment_confidence = 0.0
 
     return event
+
+
+# A whole reply wrapped in a Markdown code fence: ```json ... ``` or ``` ... ```
+_FENCE = re.compile(r"```[A-Za-z]*[ \t]*\n?(.*?)\n?[ \t]*```", re.DOTALL)
+
+
+def _parse_reply(raw: str) -> dict[str, Any]:
+    """Decode the LLM reply into a JSON object, or raise ValueError or TypeError."""
+    text = raw.strip()
+    fenced = _FENCE.fullmatch(text)
+    if fenced:
+        text = fenced.group(1).strip()
+    parsed = json.loads(text)
+    if not isinstance(parsed, dict):
+        raise TypeError(f"expected a JSON object, got {type(parsed).__name__}")
+    return parsed
+
+
+def _confidence(value: Any) -> float:
+    """A finite number (or numeric string) clamped to 0.0 to 1.0, or ValueError or TypeError."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise TypeError(f"confidence must be a number, got {type(value).__name__}")
+    confidence = float(value)   # a non-numeric string raises ValueError
+    if not math.isfinite(confidence):
+        raise ValueError(f"confidence must be a finite number, got {value!r}")
+    return max(0.0, min(1.0, confidence))
+
+
+def _closed(value: Any, vocabulary: frozenset[str], default: str) -> str:
+    """value if it is one of the vocabulary's strings, otherwise default."""
+    return value if isinstance(value, str) and value in vocabulary else default
 
 
 def _build_prompt(event: ParsedEvent) -> str:

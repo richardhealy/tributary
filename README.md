@@ -106,10 +106,13 @@ tributary/                  repo root
     aggregator.yaml         Cloud Run service definition (scheduler target)
   tests/
     test_parser.py          24 parser tests, all deterministic, no API calls
-    test_enrichment.py      5 enrichment tests with a stub LLM
+    test_phone.py           26 phone detection and PII hash tests
+    test_amount.py          41 payment amount tests
+    test_enrichment.py      48 enrichment tests with a stub LLM, including
+                            replies of the wrong shape
     test_writer.py          5 BigQuery writer tests with a stub BQ client
     test_aggregator.py      17 aggregator tests with a stub BQ client
-    test_subscriber.py      5 push endpoint tests with stub enrichment and BQ
+    test_subscriber.py      12 push endpoint tests with stub enrichment and BQ
     test_service_startup.py 6 tests that both services import the way uvicorn
                             and the Docker images run them, and answer /health
   Dockerfile.subscriber     image for the subscriber (copies only tributary/)
@@ -123,7 +126,7 @@ The Cloud Scheduler job and the Pub/Sub topic and push subscription have no file
 ## Test results
 
 ```
-133 passed in 2.7s  (no GCP credentials, no LLM API keys)
+179 passed in 2.5s  (no GCP credentials, no LLM API keys)
 ```
 
 Key tests:
@@ -131,7 +134,7 @@ Key tests:
 - A ten-digit Unix timestamp is not read as a phone number, and different phone numbers give different PII hashes ✓
 - PHI guard skips LLM enrichment with 0 LLM calls ✓
 - Audit table written even when events insert fails ✓
-- Invalid LLM response falls back gracefully ✓
+- An LLM reply that cannot be used (not JSON, not a JSON object, or a confidence that is not a finite number) falls back to `unknown` and the message is acked, instead of failing the push and being redelivered ✓
 - Payment amounts take their unit from the field name: `amount` is dollars and `amount_cents` is cents, whatever the size of the number, and an amount that cannot become a BigQuery INTEGER of cents (`"Infinity"`, `"$19.99"`, `1e300`) is recorded as a parse error instead of failing the push ✓
 - Invalid JSON returns UNKNOWN type with parse error ✓
 - JSON that is not an object (a list, string, number or `null`) also returns UNKNOWN, and the subscriber acks it instead of answering 500 ✓
