@@ -74,3 +74,38 @@ def test_amount_field_name_sets_the_unit(writer):
     push(b'{"type": "payment", "event_id": "a", "amount": 1500.00}')
     push(b'{"type": "payment", "event_id": "b", "amount_cents": 500}')
     assert [e.amount_cents for e in writer.events] == [150000, 500]
+
+
+NULL_CONFIDENCE = (
+    '{"category": "billing", "subcategory": "claim", "urgency": "low", '
+    '"summary": "s", "confidence": null}'
+)
+LIST_CATEGORY = (
+    '{"category": ["billing"], "subcategory": "claim", "urgency": "low", '
+    '"summary": "s", "confidence": 0.9}'
+)
+
+
+@pytest.mark.parametrize("llm_reply, subcategory, confidence", [
+    ("[]", "other", 0.0),
+    (NULL_CONFIDENCE, "other", 0.0),
+    (LIST_CATEGORY, "claim", 0.9),
+])
+def test_unusable_llm_reply_is_acked(writer, monkeypatch, llm_reply, subcategory, confidence):
+    """An LLM reply of the wrong shape used to raise inside enrich(), so the
+    push answered 500 and Pub/Sub redelivered the message, calling the LLM
+    again each time. It is now written with the fallback enrichment."""
+    from tributary.enrichment import llm
+
+    async def real_enrichment(event):
+        return await llm.enrich(event, lambda system, user: llm_reply)
+
+    monkeypatch.setattr(subscriber, "enrich", real_enrichment)
+    resp = push(b'{"type": "payment", "entity_id": "claim-1", "amount": 150.0}')
+    assert resp.status_code == 200
+    assert resp.json()["category"] == "unknown"
+    assert len(writer.events) == 1
+    event = writer.events[0]
+    assert event.category == "unknown"
+    assert event.subcategory == subcategory
+    assert event.enrichment_confidence == confidence
