@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-27
+
+### Added
+
+- Ruff configuration in `pyproject.toml` with an explicit rule set (`E4`, `E7`, `E9`, `F`, `W`, `I`, `UP`, `B`), so `ruff check .` gives the same result on any machine and ruff version.
+- GitHub Actions workflow (`.github/workflows/ci.yml`) that runs `ruff check .` and the test suite on pushes to main and on pull requests.
+- Two BigQuery writer tests: the client is built once, lazily, for the configured project, and a missing `google-cloud-bigquery` gives a clear error.
+
+### Changed
+
+- Fixed the 44 lint findings: unused imports, import order, `X | None` annotations, `datetime.UTC`, and `raise ... from` when an `except` block raises an `HTTPException`. No behaviour change.
+
 ## 2026-12-26
 
 ### Fixed

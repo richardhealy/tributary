@@ -1,8 +1,10 @@
 """Parser tests — deterministic, no API calls, no GCP."""
 import hashlib
 import json
+
 import pytest
-from tributary.parser.event import parse, EventType
+
+from tributary.parser.event import EventType, parse
 
 
 def msg(payload: dict) -> bytes:
