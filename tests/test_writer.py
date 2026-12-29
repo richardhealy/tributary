@@ -1,14 +1,14 @@
 """BigQuery writer tests with a stub BQ client."""
-import pytest
-from datetime import datetime, timezone
-from tributary.parser.event import ParsedEvent, EventType
+from datetime import UTC, datetime
+
 from tributary.bigquery.writer import BigQueryWriter, _event_to_row
+from tributary.parser.event import EventType, ParsedEvent
 
 
 def make_event(**kwargs) -> ParsedEvent:
     defaults = dict(
         event_id="evt-001", source_topic="test/topic",
-        received_at=datetime.now(timezone.utc),
+        received_at=datetime.now(UTC),
         event_type=EventType.DOCUMENT_UPLOAD,
         entity_id="ent-1", entity_type="patient", action="upload",
         status="complete", amount_cents=None, document_type="lab_result",
@@ -82,3 +82,33 @@ def test_batch_insert():
     result = writer.insert_events_batch(events)
     assert result["inserted"] == 5
     assert result["errors"] == []
+
+
+def test_real_client_built_lazily_with_project(monkeypatch):
+    """Without an injected client, the first call builds a bigquery.Client for the project."""
+    from tributary.bigquery import writer as writer_mod
+
+    built = []
+
+    class FakeBigQueryModule:
+        @staticmethod
+        def Client(project):
+            built.append(project)
+            return StubBQClient()
+
+    monkeypatch.setattr(writer_mod, "_bq", FakeBigQueryModule)
+    monkeypatch.setattr(writer_mod, "BQ_AVAILABLE", True)
+    writer = BigQueryWriter(project_id="my-project")
+    first = writer._get_client()
+    assert writer._get_client() is first
+    assert built == ["my-project"]
+
+
+def test_missing_bigquery_library_raises(monkeypatch):
+    import pytest
+
+    from tributary.bigquery import writer as writer_mod
+
+    monkeypatch.setattr(writer_mod, "BQ_AVAILABLE", False)
+    with pytest.raises(RuntimeError, match="google-cloud-bigquery not installed"):
+        BigQueryWriter(project_id="my-project")._get_client()

@@ -13,17 +13,18 @@ This service:
 Cloud Run is stateless; all state goes to BigQuery.
 """
 from __future__ import annotations
-import asyncio
+
 import base64
-import hashlib
 import hmac
 import logging
 import os
-from fastapi import FastAPI, Request, HTTPException, Header
+
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
-from tributary.parser.event import parse
-from tributary.enrichment.llm import enrich
+
 from tributary.bigquery.writer import BigQueryWriter
+from tributary.enrichment.llm import enrich
+from tributary.parser.event import parse
 
 log = logging.getLogger("tributary.subscriber")
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
@@ -71,7 +72,7 @@ async def pubsub_push(
     try:
         body = await request.json()
     except Exception:
-        raise HTTPException(status_code=400, detail="Invalid JSON body")
+        raise HTTPException(status_code=400, detail="Invalid JSON body") from None
 
     # ── Decode Pub/Sub envelope ───────────────────────────────────────────────
     message = body.get("message", {})
@@ -82,7 +83,7 @@ async def pubsub_push(
     try:
         raw_bytes = base64.b64decode(raw_data_b64)
     except Exception:
-        raise HTTPException(status_code=400, detail="Invalid base64 data")
+        raise HTTPException(status_code=400, detail="Invalid base64 data") from None
 
     source_topic = body.get("subscription", "unknown")
 

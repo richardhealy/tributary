@@ -12,14 +12,15 @@ If phi_present=True, enrichment is skipped and the event is
 flagged for human review.
 """
 from __future__ import annotations
+
 import asyncio
 import json
 import math
 import os
 import re
-from typing import Any, Optional
-from tributary.parser.event import ParsedEvent
+from typing import Any
 
+from tributary.parser.event import ParsedEvent
 
 # ── Closed vocabularies (what the LLM is allowed to output) ───────────────────
 

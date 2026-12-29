@@ -11,17 +11,19 @@ HIPAA note: the parser is the first point where PII fields are
 identified and tagged. PII is never written to logs.
 """
 from __future__ import annotations
-import re
+
 import hashlib
 import json
+import re
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
-from typing import Literal, Optional
 from enum import Enum
 
 
-class EventType(str, Enum):
+# (str, Enum) rather than StrEnum: StrEnum changes what str() and format()
+# return for a member, and these values are written to BigQuery.
+class EventType(str, Enum):  # noqa: UP042
     DOCUMENT_UPLOAD   = "document_upload"
     FORM_SUBMISSION   = "form_submission"
     STATUS_CHANGE     = "status_change"
@@ -30,7 +32,7 @@ class EventType(str, Enum):
     UNKNOWN           = "unknown"
 
 
-class PIIField(str, Enum):
+class PIIField(str, Enum):  # noqa: UP042
     NAME    = "name"
     EMAIL   = "email"
     PHONE   = "phone"
@@ -49,25 +51,25 @@ class ParsedEvent:
     event_type: EventType
 
     # Normalised payload (no raw PII in structured fields)
-    entity_id: Optional[str]          # opaque reference to the subject
-    entity_type: Optional[str]        # "patient", "claim", "user", etc.
-    action: Optional[str]
-    status: Optional[str]
-    amount_cents: Optional[int]       # if payment event
-    document_type: Optional[str]
-    document_reference: Optional[str] # GCS URI, never content
+    entity_id: str | None          # opaque reference to the subject
+    entity_type: str | None        # "patient", "claim", "user", etc.
+    action: str | None
+    status: str | None
+    amount_cents: int | None       # if payment event
+    document_type: str | None
+    document_reference: str | None # GCS URI, never content
 
     # PII handling
     pii_fields_detected: list[str]    # which PII field names were present
-    pii_hash: Optional[str]           # SHA-256 of canonical PII for dedup (no PII stored)
+    pii_hash: str | None           # SHA-256 of canonical PII for dedup (no PII stored)
     phi_present: bool                 # HIPAA: was PHI detected?
 
     # Enrichment slots (filled by LLM layer, not the parser)
-    category: Optional[str]           = None
-    subcategory: Optional[str]        = None
-    urgency: Optional[str]            = None
-    summary: Optional[str]            = None
-    enrichment_confidence: Optional[float] = None
+    category: str | None           = None
+    subcategory: str | None        = None
+    urgency: str | None            = None
+    summary: str | None            = None
+    enrichment_confidence: float | None = None
 
     # Lineage
     raw_message_size_bytes: int       = 0
@@ -98,7 +100,7 @@ _PHI_KEYWORDS = frozenset([
 ])
 
 
-def _detect_pii(text: str) -> tuple[list[str], Optional[str], bool]:
+def _detect_pii(text: str) -> tuple[list[str], str | None, bool]:
     """
     Detect PII field types in text. Returns (field_names, pii_hash, phi_present).
     Does NOT return the PII values themselves.
@@ -186,7 +188,7 @@ def parse(raw_message: bytes, source_topic: str) -> ParsedEvent:
     Parse a raw Pub/Sub message into a structured ParsedEvent.
     This is the deterministic layer — no LLM calls, no external I/O.
     """
-    received_at = datetime.now(timezone.utc)
+    received_at = datetime.now(UTC)
     errors: list[str] = []
     payload: dict = {}
 

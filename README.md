@@ -63,6 +63,9 @@ pip install -r requirements.txt
 # Run all tests (no GCP credentials needed)
 pytest tests/ -v
 
+# Lint (rules are set in pyproject.toml; CI uses ruff 0.17.8)
+ruff check .
+
 # Run the subscriber locally (from the repo root)
 uvicorn tributary.pipeline.subscriber:app --reload
 curl http://localhost:8000/health
@@ -104,13 +107,16 @@ tributary/                  repo root
     cloudbuild.yaml         Cloud Build CI/CD (tests, build, push, deploy)
     subscriber.yaml         Cloud Run service definition
     aggregator.yaml         Cloud Run service definition (scheduler target)
+  .github/workflows/
+    ci.yml                  GitHub Actions: ruff check and pytest on pushes to
+                            main and on pull requests
   tests/
     test_parser.py          24 parser tests, all deterministic, no API calls
     test_phone.py           26 phone detection and PII hash tests
     test_amount.py          41 payment amount tests
     test_enrichment.py      48 enrichment tests with a stub LLM, including
                             replies of the wrong shape
-    test_writer.py          5 BigQuery writer tests with a stub BQ client
+    test_writer.py          7 BigQuery writer tests with a stub BQ client
     test_aggregator.py      17 aggregator tests with a stub BQ client
     test_subscriber.py      12 push endpoint tests with stub enrichment and BQ
     test_service_startup.py 6 tests that both services import the way uvicorn
@@ -126,7 +132,7 @@ The Cloud Scheduler job and the Pub/Sub topic and push subscription have no file
 ## Test results
 
 ```
-179 passed in 2.5s  (no GCP credentials, no LLM API keys)
+181 passed in 2.9s  (no GCP credentials, no LLM API keys)
 ```
 
 Key tests:

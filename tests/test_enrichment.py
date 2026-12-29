@@ -1,9 +1,11 @@
 """Enrichment tests — stub LLM, no API calls."""
 import asyncio
 import json
+
 import pytest
-from tributary.parser.event import parse, ParsedEvent, EventType
-from tributary.enrichment.llm import enrich, VALID_CATEGORIES, VALID_URGENCY
+
+from tributary.enrichment.llm import enrich
+from tributary.parser.event import EventType, ParsedEvent
 
 
 def stub_llm(response: str):

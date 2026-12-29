@@ -3,10 +3,11 @@ BigQuery writer — inserts ParsedEvents into the events table
 and writes audit records.
 """
 from __future__ import annotations
+
 import os
 import uuid
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
+
 from tributary.parser.event import ParsedEvent
 
 try:
@@ -41,18 +42,18 @@ def _event_to_row(event: ParsedEvent) -> dict:
         "raw_message_size_bytes": event.raw_message_size_bytes,
         "parse_errors":           event.parse_errors,
         "parse_version":          event.parse_version,
-        "inserted_at":            datetime.now(timezone.utc).isoformat(),
+        "inserted_at":            datetime.now(UTC).isoformat(),
     }
 
 
-def _audit_row(event_id: str, action: str, actor: str, details: Optional[dict] = None) -> dict:
+def _audit_row(event_id: str, action: str, actor: str, details: dict | None = None) -> dict:
     import json
     return {
         "audit_id":    str(uuid.uuid4()),
         "event_id":    event_id,
         "audit_action": action,
         "actor":       actor,
-        "occurred_at": datetime.now(timezone.utc).isoformat(),
+        "occurred_at": datetime.now(UTC).isoformat(),
         "details":     json.dumps(details or {}),
     }
 
@@ -60,7 +61,7 @@ def _audit_row(event_id: str, action: str, actor: str, details: Optional[dict] =
 class BigQueryWriter:
     def __init__(
         self,
-        project_id: Optional[str] = None,
+        project_id: str | None = None,
         dataset_id: str = "tributary",
         bq_client=None,
     ):
@@ -73,8 +74,7 @@ class BigQueryWriter:
             return self._client
         if not BQ_AVAILABLE:
             raise RuntimeError("google-cloud-bigquery not installed")
-        from google.cloud import bigquery
-        self._client = bigquery.Client(project=self.project_id)
+        self._client = _bq.Client(project=self.project_id)
         return self._client
 
     def _table_ref(self, table_name: str) -> str:

@@ -10,12 +10,14 @@ Also runs a daily PHI review flag — surfaces any events where
 phi_present=True that have not yet been reviewed, for compliance.
 """
 from __future__ import annotations
+
+import hmac
 import logging
 import os
 import re
-from datetime import date, datetime, timezone, timedelta
-from fastapi import FastAPI, Request, Header, HTTPException
-import hmac
+from datetime import UTC, date, datetime, timedelta
+
+from fastapi import FastAPI, Header, HTTPException, Request
 
 log = logging.getLogger("tributary.aggregator")
 logging.basicConfig(level=logging.INFO)
@@ -153,7 +155,7 @@ async def run_aggregation(
     if "target_date" in body:
         target_date = _parse_target_date(body["target_date"])
     else:
-        target_date = (datetime.now(timezone.utc) - timedelta(days=1)).date()
+        target_date = (datetime.now(UTC) - timedelta(days=1)).date()
 
     project = os.environ.get("GCP_PROJECT_ID", "")
     if not project:
@@ -186,4 +188,4 @@ async def run_aggregation(
 
     except Exception as e:
         log.exception("aggregation_error: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=str(e)) from e

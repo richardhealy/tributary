@@ -14,6 +14,7 @@ HIPAA note:
   - retention: events 7 years (HIPAA minimum), audit 7 years
 """
 from __future__ import annotations
+
 from google.cloud import bigquery
 
 DATASET_ID = "tributary"
