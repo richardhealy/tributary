@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-30
+
+### Fixed
+
+- The audit record was skipped when the events insert raised. The BigQuery client raises, rather than returning row errors, when the whole request fails (missing table, no permission, BigQuery unavailable), so the README's promise that the audit is written even when the events insert fails only held for row errors. The audit row is now written with action `failed` and the exception's type, and the error is re-raised so Pub/Sub still retries.
+- A failed events insert was audited as `ingested`. It is now `failed`, and a batch insert marks only the rows BigQuery reported as `failed`.
+
+### Added
+
+- Six BigQuery writer tests and one subscriber test for failed inserts.
+
 ## 2026-12-27
 
 ### Added

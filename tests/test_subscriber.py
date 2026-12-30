@@ -109,3 +109,30 @@ def test_unusable_llm_reply_is_acked(writer, monkeypatch, llm_reply, subcategory
     assert event.category == "unknown"
     assert event.subcategory == subcategory
     assert event.enrichment_confidence == confidence
+
+
+def test_events_insert_that_raises_is_nacked_and_audited(writer, monkeypatch):
+    """With the real writer: when BigQuery rejects the whole events request,
+    the push answers 500 so Pub/Sub retries, and the audit row is still written."""
+    from tributary.bigquery.writer import BigQueryWriter
+
+    class Unavailable(Exception):
+        pass
+
+    class RaisingClient:
+        def __init__(self):
+            self.audit_rows = []
+
+        def insert_rows_json(self, table, rows):
+            if table.endswith(".events"):
+                raise Unavailable("503 BigQuery unavailable")
+            self.audit_rows.extend(rows)
+            return []
+
+    client = RaisingClient()
+    real_writer = BigQueryWriter(project_id="p", bq_client=client)
+    monkeypatch.setattr(subscriber, "_get_writer", lambda: real_writer)
+
+    resp = push(b'{"type": "status_change", "event_id": "e9"}')
+    assert resp.status_code == 500
+    assert [(r["event_id"], r["audit_action"]) for r in client.audit_rows] == [("e9", "failed")]
