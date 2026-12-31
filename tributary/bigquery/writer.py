@@ -4,6 +4,8 @@ and writes audit records.
 """
 from __future__ import annotations
 
+import json
+import logging
 import os
 import uuid
 from datetime import UTC, datetime
@@ -46,8 +48,10 @@ def _event_to_row(event: ParsedEvent) -> dict:
     }
 
 
+log = logging.getLogger("tributary.writer")
+
+
 def _audit_row(event_id: str, action: str, actor: str, details: dict | None = None) -> dict:
-    import json
     return {
         "audit_id":    str(uuid.uuid4()),
         "event_id":    event_id,
@@ -80,41 +84,86 @@ class BigQueryWriter:
     def _table_ref(self, table_name: str) -> str:
         return f"{self.project_id}.{self.dataset_id}.{table_name}"
 
+    def _write_audit(self, client, rows: list[dict], raising: Exception | None) -> None:
+        """
+        Write audit rows. While an events error is on its way to the caller,
+        a failure here is logged (type only) and not raised, so the caller
+        sees the events error rather than the audit one.
+        """
+        if raising is None:
+            client.insert_rows_json(self._table_ref("events_audit"), rows)
+            return
+        try:
+            client.insert_rows_json(self._table_ref("events_audit"), rows)
+        except Exception as audit_exc:
+            log.error(
+                "audit_insert_failed after events insert raised %s: %s",
+                type(raising).__name__, type(audit_exc).__name__,
+            )
+
     def insert_event(self, event: ParsedEvent, actor: str = "tributary-subscriber") -> list[dict]:
         """
         Insert one event into the events table and write an audit record.
-        Returns any BigQuery insertion errors (empty list = success).
+        Returns any BigQuery row errors (empty list = success).
+
+        The audit record is written whatever happens to the events insert:
+        "ingested" when the row was stored, "failed" when BigQuery returned
+        row errors or the request itself raised (missing table, no
+        permission, BigQuery unavailable). A raised error is re-raised after
+        the audit write, so the subscriber answers 500 and Pub/Sub retries.
+        Only the exception's type goes into the audit details, because its
+        message can quote request data.
         """
         client = self._get_client()
         row = _event_to_row(event)
-        errors = client.insert_rows_json(self._table_ref("events"), [row])
+        details = {
+            "event_type": event.event_type.value,
+            "phi_present": event.phi_present,
+            "parse_errors": event.parse_errors,
+        }
+        try:
+            errors = client.insert_rows_json(self._table_ref("events"), [row])
+        except Exception as exc:
+            details["bq_exception"] = type(exc).__name__
+            self._write_audit(
+                client, [_audit_row(event.event_id, "failed", actor, details)], raising=exc
+            )
+            raise
 
-        # Write audit record regardless of insert outcome
-        audit = _audit_row(
-            event_id=event.event_id,
-            action="ingested",
-            actor=actor,
-            details={
-                "event_type": event.event_type.value,
-                "phi_present": event.phi_present,
-                "parse_errors": event.parse_errors,
-                "bq_errors": errors,
-            },
-        )
-        client.insert_rows_json(self._table_ref("events_audit"), [audit])
+        details["bq_errors"] = errors
+        action = "failed" if errors else "ingested"
+        self._write_audit(client, [_audit_row(event.event_id, action, actor, details)], raising=None)
         return errors
 
     def insert_events_batch(
         self, events: list[ParsedEvent], actor: str = "tributary-subscriber"
     ) -> dict:
-        """Batch insert up to 500 events."""
+        """
+        Batch insert up to 500 events, with one audit record per event.
+
+        BigQuery's row errors carry the index of the failed row, so those
+        events are audited as "failed" and the rest as "ingested". If the
+        request raises, every event is audited as "failed" and the error is
+        re-raised.
+        """
         client = self._get_client()
         rows = [_event_to_row(e) for e in events]
-        errors = client.insert_rows_json(self._table_ref("events"), rows)
+        try:
+            errors = client.insert_rows_json(self._table_ref("events"), rows)
+        except Exception as exc:
+            audit_rows = [
+                _audit_row(e.event_id, "failed", actor,
+                           {"phi_present": e.phi_present, "bq_exception": type(exc).__name__})
+                for e in events
+            ]
+            self._write_audit(client, audit_rows, raising=exc)
+            raise
 
+        failed = {err.get("index") for err in errors if isinstance(err, dict)}
         audit_rows = [
-            _audit_row(e.event_id, "ingested", actor, {"phi_present": e.phi_present})
-            for e in events
+            _audit_row(e.event_id, "failed" if i in failed else "ingested", actor,
+                       {"phi_present": e.phi_present})
+            for i, e in enumerate(events)
         ]
-        client.insert_rows_json(self._table_ref("events_audit"), audit_rows)
+        self._write_audit(client, audit_rows, raising=None)
         return {"inserted": len(rows), "errors": errors}

@@ -48,7 +48,7 @@ Cloud Run: tributary-aggregator
 
 **PII hash, never values.** The parser detects which PII field types are present and computes a SHA-256 of the values for deduplication. The values themselves never appear in any structured field, any log line, or the BigQuery row.
 
-**Audit table is always written.** Even if the events insert fails, the audit record is written. The test for this is `test_insert_event_writes_audit_even_on_bq_error`.
+**Audit table is always written.** Even if the events insert fails, the audit record is written: `ingested` when the row was stored, `failed` when BigQuery returned row errors or the request itself raised (missing table, no permission, BigQuery unavailable). A raised error still reaches the subscriber after the audit write, so the push answers 500 and Pub/Sub retries. The tests for this are in `tests/test_writer.py` (`test_insert_event_writes_audit_even_on_bq_error`, `test_audit_written_when_events_insert_raises`) and `tests/test_subscriber.py`.
 
 **BigQuery schema is the contract.** Three tables: `events` (date-partitioned by `event_date`, clustered by `event_type/urgency/category`, 7-year retention), `events_audit` (append-only, never updated), `events_summary` (daily aggregations from the Cloud Scheduler job).
 
@@ -116,9 +116,10 @@ tributary/                  repo root
     test_amount.py          41 payment amount tests
     test_enrichment.py      48 enrichment tests with a stub LLM, including
                             replies of the wrong shape
-    test_writer.py          7 BigQuery writer tests with a stub BQ client
+    test_writer.py          13 BigQuery writer tests with a stub BQ client,
+                            including the audit row when an insert fails
     test_aggregator.py      17 aggregator tests with a stub BQ client
-    test_subscriber.py      12 push endpoint tests with stub enrichment and BQ
+    test_subscriber.py      13 push endpoint tests with stub enrichment and BQ
     test_service_startup.py 6 tests that both services import the way uvicorn
                             and the Docker images run them, and answer /health
   Dockerfile.subscriber     image for the subscriber (copies only tributary/)
@@ -132,14 +133,14 @@ The Cloud Scheduler job and the Pub/Sub topic and push subscription have no file
 ## Test results
 
 ```
-181 passed in 2.9s  (no GCP credentials, no LLM API keys)
+188 passed in 2.4s  (no GCP credentials, no LLM API keys)
 ```
 
 Key tests:
 - PII values never appear in structured fields ✓
 - A ten-digit Unix timestamp is not read as a phone number, and different phone numbers give different PII hashes ✓
 - PHI guard skips LLM enrichment with 0 LLM calls ✓
-- Audit table written even when events insert fails ✓
+- Audit table written even when the events insert fails, whether BigQuery returns row errors or raises, and the failure is audited as `failed` rather than `ingested` ✓
 - An LLM reply that cannot be used (not JSON, not a JSON object, or a confidence that is not a finite number) falls back to `unknown` and the message is acked, instead of failing the push and being redelivered ✓
 - Payment amounts take their unit from the field name: `amount` is dollars and `amount_cents` is cents, whatever the size of the number, and an amount that cannot become a BigQuery INTEGER of cents (`"Infinity"`, `"$19.99"`, `1e300`) is recorded as a parse error instead of failing the push ✓
 - Invalid JSON returns UNKNOWN type with parse error ✓
