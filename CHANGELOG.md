@@ -1,5 +1,15 @@
 # Changelog
 
+## 2027-01-01
+
+### Fixed
+
+- A redelivered push was always stored twice when its first attempt had already written the events row. Each insert attempt got a random BigQuery insert ID, so deduplication could not match them. The event ID is now the insert ID for every events row, single or batch, so BigQuery drops a copy that arrives within its deduplication window (about a minute). Later redeliveries are still stored again (PROGRESS.md known issue 6).
+
+### Added
+
+- Five BigQuery writer tests for insert IDs, one of them through the real client's request body.
+
 ## 2026-12-30
 
 ### Fixed

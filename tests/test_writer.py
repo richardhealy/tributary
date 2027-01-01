@@ -34,9 +34,11 @@ class StubBQClient:
         self.raise_on_events: Exception | None = None
         self.raise_on_audit: Exception | None = None
         self.event_row_errors: list | None = None   # returned for the events table
+        self.row_ids: list[tuple[str, list | None]] = []   # row_ids passed, by table
 
-    def insert_rows_json(self, table: str, rows: list) -> list:
+    def insert_rows_json(self, table: str, rows: list, row_ids: list | None = None) -> list:
         is_audit = "audit" in table
+        self.row_ids.append((table, row_ids))
         if not is_audit and self.raise_on_events is not None:
             raise self.raise_on_events
         if is_audit and self.raise_on_audit is not None:
@@ -206,3 +208,89 @@ def test_missing_bigquery_library_raises(monkeypatch):
     monkeypatch.setattr(writer_mod, "BQ_AVAILABLE", False)
     with pytest.raises(RuntimeError, match="google-cloud-bigquery not installed"):
         BigQueryWriter(project_id="my-project")._get_client()
+
+
+# ── Insert IDs, so BigQuery can drop a redelivered copy ──────────────────────
+
+def test_insert_event_sends_event_id_as_insert_id():
+    stub = StubBQClient()
+    writer = BigQueryWriter(project_id="test-project", bq_client=stub)
+    writer.insert_event(make_event(event_id="evt-42"))
+    assert stub.row_ids[0] == ("test-project.tributary.events", ["evt-42"])
+
+
+def test_redelivered_event_gets_the_same_insert_id():
+    """The first attempt stores the row but the audit insert raises, so the
+    subscriber answers 500 and Pub/Sub redelivers. Both attempts must send the
+    same insert ID, or BigQuery keeps two copies."""
+    stub = StubBQClient()
+    stub.raise_on_audit = RuntimeError("audit table unavailable")
+    writer = BigQueryWriter(project_id="test-project", bq_client=stub)
+    with pytest.raises(RuntimeError):
+        writer.insert_event(make_event(event_id="evt-7"))
+    stub.raise_on_audit = None
+    writer.insert_event(make_event(event_id="evt-7"))
+    event_ids = [ids for table, ids in stub.row_ids if table.endswith(".events")]
+    assert event_ids == [["evt-7"], ["evt-7"]]
+
+
+def test_batch_sends_each_event_id_as_its_insert_id():
+    stub = StubBQClient()
+    writer = BigQueryWriter(project_id="test-project", bq_client=stub)
+    writer.insert_events_batch([make_event(event_id=f"evt-{i}") for i in range(3)])
+    assert stub.row_ids[0] == ("test-project.tributary.events", ["evt-0", "evt-1", "evt-2"])
+
+
+def test_audit_rows_keep_random_insert_ids():
+    """Each attempt is its own audit record, so audit rows are not deduplicated."""
+    stub = StubBQClient()
+    writer = BigQueryWriter(project_id="test-project", bq_client=stub)
+    writer.insert_event(make_event())
+    writer.insert_events_batch([make_event(event_id=f"evt-{i}") for i in range(2)])
+    audit_ids = [ids for table, ids in stub.row_ids if table.endswith(".events_audit")]
+    assert audit_ids == [None, None]
+
+
+class _CapturingSession:
+    """Stands in for the HTTP session of a real bigquery.Client and records
+    the JSON body of each request."""
+
+    is_mtls = False
+
+    def __init__(self):
+        self.bodies: list[dict] = []
+
+    def request(self, method, url, data=None, headers=None, **kwargs):
+        import requests
+
+        self.bodies.append(json.loads(data) if data else {})
+        response = requests.Response()
+        response.status_code = 200
+        response._content = b"{}"
+        response.headers["content-type"] = "application/json"
+        response.request = requests.Request(method, url).prepare()
+        return response
+
+
+def test_real_client_sends_event_id_as_insert_id():
+    """Through the real google-cloud-bigquery client: the streaming insert
+    request carries the event ID as each row's insertId."""
+    bigquery = pytest.importorskip("google.cloud.bigquery")
+    from google.auth.credentials import AnonymousCredentials
+
+    session = _CapturingSession()
+    client = bigquery.Client(
+        project="test-project", credentials=AnonymousCredentials(), _http=session
+    )
+    writer = BigQueryWriter(project_id="test-project", bq_client=client)
+    writer.insert_event(make_event(event_id="evt-real"))
+    writer.insert_events_batch([make_event(event_id="evt-a"), make_event(event_id="evt-b")])
+
+    events_requests = [b["rows"] for b in session.bodies if b["rows"][0]["json"].get("audit_id") is None]
+    assert [[r["insertId"] for r in rows] for rows in events_requests] == [
+        ["evt-real"], ["evt-a", "evt-b"]
+    ]
+    audit_requests = [b["rows"] for b in session.bodies if b["rows"][0]["json"].get("audit_id")]
+    assert len(audit_requests) == 2
+    for rows in audit_requests:
+        assert all(r["insertId"] not in {"evt-real", "evt-a", "evt-b"} for r in rows)
