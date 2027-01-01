@@ -113,6 +113,14 @@ class BigQueryWriter:
         the audit write, so the subscriber answers 500 and Pub/Sub retries.
         Only the exception's type goes into the audit details, because its
         message can quote request data.
+
+        The event ID is sent as the row's insert ID, so when Pub/Sub
+        redelivers a message whose row was already stored (the audit insert
+        raised, or the 200 never arrived), BigQuery's best-effort
+        deduplication can drop the second copy. That only works within
+        BigQuery's short deduplication window (about a minute); a redelivery
+        after that still stores the event again. Without an insert ID the
+        client makes up a random one for each attempt, and nothing matches.
         """
         client = self._get_client()
         row = _event_to_row(event)
@@ -122,7 +130,9 @@ class BigQueryWriter:
             "parse_errors": event.parse_errors,
         }
         try:
-            errors = client.insert_rows_json(self._table_ref("events"), [row])
+            errors = client.insert_rows_json(
+                self._table_ref("events"), [row], row_ids=[event.event_id]
+            )
         except Exception as exc:
             details["bq_exception"] = type(exc).__name__
             self._write_audit(
@@ -144,12 +154,14 @@ class BigQueryWriter:
         BigQuery's row errors carry the index of the failed row, so those
         events are audited as "failed" and the rest as "ingested". If the
         request raises, every event is audited as "failed" and the error is
-        re-raised.
+        re-raised. Each row's insert ID is its event ID, as in insert_event.
         """
         client = self._get_client()
         rows = [_event_to_row(e) for e in events]
         try:
-            errors = client.insert_rows_json(self._table_ref("events"), rows)
+            errors = client.insert_rows_json(
+                self._table_ref("events"), rows, row_ids=[e.event_id for e in events]
+            )
         except Exception as exc:
             audit_rows = [
                 _audit_row(e.event_id, "failed", actor,

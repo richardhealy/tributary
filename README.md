@@ -116,8 +116,10 @@ tributary/                  repo root
     test_amount.py          41 payment amount tests
     test_enrichment.py      48 enrichment tests with a stub LLM, including
                             replies of the wrong shape
-    test_writer.py          13 BigQuery writer tests with a stub BQ client,
-                            including the audit row when an insert fails
+    test_writer.py          18 BigQuery writer tests, with a stub BQ client
+                            and one through the real client's request, for
+                            the audit row when an insert fails and the
+                            insert IDs that let BigQuery drop a redelivery
     test_aggregator.py      17 aggregator tests with a stub BQ client
     test_subscriber.py      13 push endpoint tests with stub enrichment and BQ
     test_service_startup.py 6 tests that both services import the way uvicorn
@@ -133,7 +135,7 @@ The Cloud Scheduler job and the Pub/Sub topic and push subscription have no file
 ## Test results
 
 ```
-188 passed in 2.4s  (no GCP credentials, no LLM API keys)
+193 passed in 2.7s  (no GCP credentials, no LLM API keys)
 ```
 
 Key tests:
@@ -141,6 +143,7 @@ Key tests:
 - A ten-digit Unix timestamp is not read as a phone number, and different phone numbers give different PII hashes ✓
 - PHI guard skips LLM enrichment with 0 LLM calls ✓
 - Audit table written even when the events insert fails, whether BigQuery returns row errors or raises, and the failure is audited as `failed` rather than `ingested` ✓
+- Each events row is sent with its event ID as the insert ID, so a redelivered push sends the same ID again and BigQuery can drop the copy ✓
 - An LLM reply that cannot be used (not JSON, not a JSON object, or a confidence that is not a finite number) falls back to `unknown` and the message is acked, instead of failing the push and being redelivered ✓
 - Payment amounts take their unit from the field name: `amount` is dollars and `amount_cents` is cents, whatever the size of the number, and an amount that cannot become a BigQuery INTEGER of cents (`"Infinity"`, `"$19.99"`, `1e300`) is recorded as a parse error instead of failing the push ✓
 - Invalid JSON returns UNKNOWN type with parse error ✓
@@ -196,5 +199,6 @@ Known issues found while checking the code (details and next steps in [PROGRESS.
 - The push subscription in the Deployment section sends a Google-signed OIDC token, but the subscriber compares the bearer token with a fixed `PUBSUB_VERIFICATION_TOKEN`, so with that secret set every push would get a 401.
 - Phone detection only knows North American numbers, and the same number written two ways (`555-234-5678` and `5552345678`) gives two different PII hashes.
 - Dates of birth that share a month, day and century give the same PII hash, so the hash cannot tell `01/02/1990` from `01/02/1985`.
+- A redelivered push can still store an event twice. The event ID goes to BigQuery as the insert ID, but BigQuery only drops a repeated insert ID within its best-effort deduplication window (about a minute), so a redelivery after that is stored again.
 
 Changes are listed in [CHANGELOG.md](CHANGELOG.md).

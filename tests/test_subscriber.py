@@ -123,7 +123,7 @@ def test_events_insert_that_raises_is_nacked_and_audited(writer, monkeypatch):
         def __init__(self):
             self.audit_rows = []
 
-        def insert_rows_json(self, table, rows):
+        def insert_rows_json(self, table, rows, row_ids=None):
             if table.endswith(".events"):
                 raise Unavailable("503 BigQuery unavailable")
             self.audit_rows.extend(rows)
